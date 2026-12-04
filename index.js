@@ -22,16 +22,16 @@ function loadConfig() {
     const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
     return JSON.parse(raw);
   } catch (err) {
-    console.error('Eroare la citirea config.json:', err);
+    console.error(err);
     return {
       ticketCounter: 0,
-      pingRoleId: '',
-      staffRoleId: '',
+      pingRoleId: '1576718197191872683',
+      staffRoleId: '1576718197191872683',
       ticketCategoryId: '',
       antiRaid: { enabled: true, joinLimit: 6, windowSeconds: 10 },
       panel: {
         title: '🎫 Centru Suport & Tickete',
-        description: 'Apasă pe buton pentru a deschide un ticket.',
+        description: 'Apasă pe butonul de mai jos pentru a deschide un ticket.',
         buttonLabel: 'Deschide Ticket',
         color: '#5865F2'
       },
@@ -44,7 +44,7 @@ function loadConfig() {
         serverName: 'Server Principal'
       },
       renewReminder: {
-        userId: '',
+        userId: '1500904203025912019',
         channelId: '',
         intervalHours: 48
       }
@@ -175,7 +175,7 @@ client.on('guildMemberAdd', async member => {
     try {
       await member.kick('Anti-Raid activat: intrări suspecte în masă.');
     } catch (e) {
-      console.error('Nu s-a putut da kick anti-raid:', e);
+      console.error(e);
     }
   }
 });
@@ -444,7 +444,7 @@ async function startRenewReminder() {
         if (u) await u.send(msg);
       }
     } catch (e) {
-      console.error('Eroare reminder renew:', e);
+      console.error(e);
     }
   }, hours * 60 * 60 * 1000);
 }
@@ -456,3 +456,4 @@ client.once('ready', async () => {
 });
 
 client.login(process.env.DISCORD_TOKEN);
+        
