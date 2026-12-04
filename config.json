@@ -1,7 +1,7 @@
 {
   "ticketCounter": 0,
-  "pingRoleId": "",
-  "staffRoleId": "",
+  "pingRoleId": "1576718197191872683",
+  "staffRoleId": "1576718197191872683",
   "ticketCategoryId": "",
   "antiRaid": {
     "enabled": true,
@@ -23,7 +23,7 @@
     "serverName": "Server Principal"
   },
   "renewReminder": {
-    "userId": "",
+    "userId": "1500904203025912019",
     "channelId": "",
     "intervalHours": 48
   }
