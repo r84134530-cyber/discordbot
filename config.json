@@ -1,0 +1,30 @@
+{
+  "ticketCounter": 0,
+  "pingRoleId": "",
+  "staffRoleId": "",
+  "ticketCategoryId": "",
+  "antiRaid": {
+    "enabled": true,
+    "joinLimit": 6,
+    "windowSeconds": 10
+  },
+  "panel": {
+    "title": "🎫 Centru Suport & Tickete",
+    "description": "Apasă pe butonul de mai jos pentru a deschide un ticket. Un membru al echipei va prelua cererea ta.",
+    "buttonLabel": "Deschide Ticket",
+    "color": "#5865F2"
+  },
+  "game": {
+    "enabled": false,
+    "statusUrl": "",
+    "universeId": "",
+    "apiKey": "",
+    "fallbackPlayers": 0,
+    "serverName": "Server Principal"
+  },
+  "renewReminder": {
+    "userId": "",
+    "channelId": "",
+    "intervalHours": 48
+  }
+}
