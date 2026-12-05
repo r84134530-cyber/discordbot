@@ -14,6 +14,15 @@ const {
   REST,
   Routes
 } = require('discord.js');
+const {
+  joinVoiceChannel,
+  createAudioPlayer,
+  createAudioResource,
+  AudioPlayerStatus,
+  VoiceConnectionStatus,
+  entersState
+} = require('@discordjs/voice');
+const play = require('play-dl');
 
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 
@@ -66,13 +75,73 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent
+    GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildVoiceStates
   ],
   partials: [Partials.Channel]
 });
 
 const recentJoins = new Map();
 const claimedTickets = new Map();
+const musicQueues = new Map();
+
+function getGuildMusic(guildId) {
+  if (!musicQueues.has(guildId)) {
+    musicQueues.set(guildId, {
+      songs: [],
+      player: createAudioPlayer(),
+      connection: null
+    });
+  }
+  return musicQueues.get(guildId);
+}
+
+async function resolveSpotifyOrQuery(input) {
+  const spotifyTrackMatch = input.match(/open\.spotify\.com\/(?:intl-[a-z]{2}\/)?track\/([a-zA-Z0-9]+)/);
+  if (spotifyTrackMatch) {
+    const oembedUrl = `https://open.spotify.com/oembed?url=${encodeURIComponent(input)}`;
+    const res = await fetch(oembedUrl);
+    if (!res.ok) throw new Error('Nu am putut citi piesa de pe Spotify.');
+    const data = await res.json();
+    const cleanTitle = data.title ? data.title.replace(/\s+-\s+song and lyrics by.*$/i, '').trim() : input;
+    return cleanTitle;
+  }
+  return input;
+}
+
+async function playNextSong(guildId, textChannel) {
+  const queue = getGuildMusic(guildId);
+
+  if (!queue.songs.length) {
+    queue.player.stop();
+    if (queue.connection) {
+      queue.connection.destroy();
+      queue.connection = null;
+    }
+    return;
+  }
+
+  const next = queue.songs[0];
+
+  try {
+    const stream = await play.stream(next.url);
+    const resource = createAudioResource(stream.stream, {
+      inputType: stream.type
+    });
+
+    queue.player.play(resource);
+    if (textChannel) {
+      textChannel.send(`🎶 Acum cântă: **${next.title}**`).catch(() => {});
+    }
+  } catch (err) {
+    console.error(err);
+    queue.songs.shift();
+    if (textChannel) {
+      textChannel.send(`⚠️ Nu am putut reda **${next.title}**, trec mai departe...`).catch(() => {});
+    }
+    playNextSong(guildId, textChannel);
+  }
+}
 
 const commands = [
   new SlashCommandBuilder()
@@ -110,7 +179,24 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('players')
-    .setDescription('Arată câți jucători sunt online pe joc')
+    .setDescription('Arată câți jucători sunt online pe joc'),
+
+  new SlashCommandBuilder()
+    .setName('play')
+    .setDescription('Redă o piesă, nume sau link Spotify')
+    .addStringOption(opt => opt.setName('piesa').setDescription('Nume, link sau link Spotify').setRequired(true)),
+
+  new SlashCommandBuilder()
+    .setName('skip')
+    .setDescription('Sare la următoarea piesă'),
+
+  new SlashCommandBuilder()
+    .setName('stop')
+    .setDescription('Oprește muzica și iese din voice'),
+
+  new SlashCommandBuilder()
+    .setName('queue')
+    .setDescription('Arată coada de piese')
 ].map(cmd => cmd.toJSON());
 
 async function registerCommands() {
@@ -260,6 +346,111 @@ client.on('interactionCreate', async interaction => {
         return interaction.editReply({ content: `❌ Nu am putut citi datele jocului: ${err.message}` });
       }
     }
+
+    if (commandName === 'play') {
+      const voiceChannel = interaction.member?.voice?.channel;
+      if (!voiceChannel) {
+        return interaction.reply({ content: 'Trebuie să fii într-un canal vocal!', ephemeral: true });
+      }
+
+      await interaction.deferReply();
+      const rawInput = interaction.options.getString('piesa');
+      const queue = getGuildMusic(interaction.guild.id);
+
+      try {
+        const searchQuery = await resolveSpotifyOrQuery(rawInput);
+        let song = null;
+
+        if (play.yt_validate(searchQuery) === 'video') {
+          const info = await play.video_basic_info(searchQuery);
+          song = { title: info.video_details.title, url: info.video_details.url };
+        } else {
+          const results = await play.search(searchQuery, { limit: 1 });
+          if (!results.length) {
+            return interaction.editReply('❌ Nu am găsit nicio piesă.');
+          }
+          song = { title: results[0].title, url: results[0].url };
+        }
+
+        queue.songs.push(song);
+
+        if (!queue.connection) {
+          const connection = joinVoiceChannel({
+            channelId: voiceChannel.id,
+            guildId: interaction.guild.id,
+            adapterCreator: interaction.guild.voiceAdapterCreator
+          });
+          queue.connection = connection;
+          connection.subscribe(queue.player);
+
+          connection.on(VoiceConnectionStatus.Disconnected, async () => {
+            try {
+              await Promise.race([
+                entersState(connection, VoiceConnectionStatus.Signalling, 5000),
+                entersState(connection, VoiceConnectionStatus.Connecting, 5000)
+              ]);
+            } catch {
+              queue.songs = [];
+              queue.player.stop();
+              connection.destroy();
+              queue.connection = null;
+            }
+          });
+
+          if (!queue.player.listenerCount(AudioPlayerStatus.Idle)) {
+            queue.player.on(AudioPlayerStatus.Idle, () => {
+              queue.songs.shift();
+              playNextSong(interaction.guild.id, interaction.channel);
+            });
+            queue.player.on('error', err => {
+              console.error(err);
+              queue.songs.shift();
+              playNextSong(interaction.guild.id, interaction.channel);
+            });
+          }
+
+          await interaction.editReply(`➕ Adăugat în coadă: **${song.title}**`);
+          playNextSong(interaction.guild.id, interaction.channel);
+        } else {
+          return interaction.editReply(`➕ Adăugat în coadă (#${queue.songs.length}): **${song.title}**`);
+        }
+      } catch (err) {
+        console.error(err);
+        return interaction.editReply(`❌ Eroare la muzică: ${err.message}`);
+      }
+    }
+
+    if (commandName === 'skip') {
+      const queue = getGuildMusic(interaction.guild.id);
+      if (!queue.songs.length) {
+        return interaction.reply({ content: 'Nu este nicio piesă în coadă.', ephemeral: true });
+      }
+      queue.player.stop();
+      return interaction.reply('⏭️ Am trecut la următoarea piesă.');
+    }
+
+    if (commandName === 'stop') {
+      const queue = getGuildMusic(interaction.guild.id);
+      queue.songs = [];
+      queue.player.stop();
+      if (queue.connection) {
+        queue.connection.destroy();
+        queue.connection = null;
+      }
+      return interaction.reply('⏹️ Muzica a fost oprită.');
+    }
+
+    if (commandName === 'queue') {
+      const queue = getGuildMusic(interaction.guild.id);
+      if (!queue.songs.length) {
+        return interaction.reply({ content: 'Coada este goală.', ephemeral: true });
+      }
+      const list = queue.songs
+        .slice(0, 10)
+        .map((s, i) => `${i === 0 ? '▶️' : `${i + 1}.`} **${s.title}**`)
+        .join('\n');
+      return interaction.reply(`📜 **Coada de redare:**\n${list}`);
+    }
   }
 
   if (interaction.isButton()) {
@@ -395,65 +586,4 @@ client.on('interactionCreate', async interaction => {
         newOverwrites.push({
           id: config.staffRoleId,
           deny: [PermissionFlagsBits.SendMessages],
-          allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]
-        });
-      }
-
-      await channel.permissionOverwrites.set(newOverwrites);
-
-      const closeOnlyRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('claim_ticket_' + creatorId)
-          .setLabel(`Claimed de ${interaction.user.username}`)
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(true),
-        new ButtonBuilder()
-          .setCustomId('close_ticket')
-          .setLabel('Close')
-          .setStyle(ButtonStyle.Danger)
-      );
-
-      await interaction.message.edit({ components: [closeOnlyRow] });
-      return interaction.reply({
-        content: `🔒 Ticket preluat de <@${interaction.user.id}>. De acum pot scrie doar <@${interaction.user.id}> și <@${creatorId}>.`
-      });
-    }
-
-    if (interaction.customId === 'close_ticket') {
-      claimedTickets.delete(interaction.channel.id);
-      await interaction.reply({ content: '🔒 Ticket-ul se va închide în 3 secunde...' });
-      setTimeout(() => {
-        interaction.channel.delete().catch(() => {});
-      }, 3000);
-    }
-  }
-});
-
-async function startRenewReminder() {
-  const r = config.renewReminder || {};
-  const hours = r.intervalHours || 48;
-  setInterval(async () => {
-    const current = loadConfig().renewReminder || {};
-    const msg = '⚠️ **Reminder Bot-Hosting:** Verifică panoul și dă **Renew** ca să nu se oprească botul.';
-    try {
-      if (current.channelId) {
-        const ch = await client.channels.fetch(current.channelId);
-        if (ch) await ch.send(msg);
-      } else if (current.userId) {
-        const u = await client.users.fetch(current.userId);
-        if (u) await u.send(msg);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }, hours * 60 * 60 * 1000);
-}
-
-client.once('ready', async () => {
-  console.log(`Bot online ca ${client.user.tag}`);
-  await registerCommands();
-  startRenewReminder();
-});
-
-client.login(process.env.DISCORD_TOKEN);
-        
+          allow: [Pe
