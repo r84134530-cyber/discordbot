@@ -7,6 +7,6 @@
   },
   "dependencies": {
     "discord.js": "^14.16.3",
-    "poru": "^5.4.0"
+    "poru": "latest"
   }
 }
