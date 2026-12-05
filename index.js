@@ -22,7 +22,11 @@ const {
   VoiceConnectionStatus,
   entersState
 } = require('@discordjs/voice');
-const play = require('play-dl');
+const ytdl = require('@distube/ytdl-core');
+const ffmpegPath = require('ffmpeg-static');
+const ytSearch = require('yt-search');
+
+process.env.FFMPEG_PATH = ffmpegPath;
 
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 
@@ -109,6 +113,24 @@ async function resolveSpotifyOrQuery(input) {
   return input;
 }
 
+async function findSong(query) {
+  const resolved = await resolveSpotifyOrQuery(query);
+  if (ytdl.validateURL(resolved)) {
+    const info = await ytdl.getBasicInfo(resolved);
+    return {
+      title: info.videoDetails.title,
+      url: info.videoDetails.video_url
+    };
+  }
+  const searchResult = await ytSearch(resolved);
+  const video = searchResult?.videos?.[0];
+  if (!video) return null;
+  return {
+    title: video.title,
+    url: video.url
+  };
+}
+
 async function playNextSong(guildId, textChannel) {
   const queue = getGuildMusic(guildId);
 
@@ -124,10 +146,12 @@ async function playNextSong(guildId, textChannel) {
   const next = queue.songs[0];
 
   try {
-    const stream = await play.stream(next.url);
-    const resource = createAudioResource(stream.stream, {
-      inputType: stream.type
+    const stream = ytdl(next.url, {
+      filter: 'audioonly',
+      quality: 'highestaudio',
+      highWaterMark: 1 << 25
     });
+    const resource = createAudioResource(stream);
 
     queue.player.play(resource);
     if (textChannel) {
@@ -363,18 +387,9 @@ client.on('interactionCreate', async interaction => {
       const queue = getGuildMusic(interaction.guild.id);
 
       try {
-        const searchQuery = await resolveSpotifyOrQuery(rawInput);
-        let song = null;
-
-        if (play.yt_validate(searchQuery) === 'video') {
-          const info = await play.video_basic_info(searchQuery);
-          song = { title: info.video_details.title, url: info.video_details.url };
-        } else {
-          const results = await play.search(searchQuery, { limit: 1 });
-          if (!results.length) {
-            return interaction.editReply('❌ Nu am găsit nicio piesă.');
-          }
-          song = { title: results[0].title, url: results[0].url };
+        const song = await findSong(rawInput);
+        if (!song) {
+          return interaction.editReply('❌ Nu am găsit nicio piesă.');
         }
 
         queue.songs.push(song);
@@ -581,13 +596,16 @@ client.on('interactionCreate', async interaction => {
 
       if (config.pingRoleId) {
         newOverwrites.push({
-          id: config.pingRoleId,
-          deny: [PermissionFlagsBits.SendMessages],
-          allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]
+                    id: config.pingRoleId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory
+          ]
         });
       }
 
-            if (config.staffRoleId && config.staffRoleId !== config.pingRoleId) {
+      if (config.staffRoleId && config.staffRoleId !== config.pingRoleId) {
         overwrites.push({
           id: config.staffRoleId,
           allow: [
@@ -740,4 +758,5 @@ client.once('ready', async () => {
 });
 
 client.login(process.env.DISCORD_TOKEN);
-                            
+
+ 
