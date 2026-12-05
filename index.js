@@ -107,8 +107,7 @@ async function resolveSpotifyOrQuery(input) {
     const res = await fetch(oembedUrl);
     if (!res.ok) throw new Error('Nu am putut citi piesa de pe Spotify.');
     const data = await res.json();
-    const cleanTitle = data.title ? data.title.replace(/\s+-\s+song and lyrics by.*$/i, '').trim() : input;
-    return cleanTitle;
+    return data.title ? data.title.replace(/\s+-\s+song and lyrics by.*$/i, '').trim() : input;
   }
   return input;
 }
@@ -596,99 +595,8 @@ client.on('interactionCreate', async interaction => {
 
       if (config.pingRoleId) {
         newOverwrites.push({
-                    id: config.pingRoleId,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ReadMessageHistory
-          ]
-        });
-      }
-
-      if (config.staffRoleId && config.staffRoleId !== config.pingRoleId) {
-        overwrites.push({
-          id: config.staffRoleId,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ReadMessageHistory
-          ]
-        });
-      }
-
-      const ticketChannel = await interaction.guild.channels.create({
-        name: channelName,
-        type: ChannelType.GuildText,
-        parent: config.ticketCategoryId || null,
-        permissionOverwrites: overwrites,
-        topic: `creator:${interaction.user.id}|number:${config.ticketCounter}`
-      });
-
-      const controls = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId(`claim_ticket_${interaction.user.id}`)
-          .setLabel('Claim')
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId('close_ticket')
-          .setLabel('Close')
-          .setStyle(ButtonStyle.Danger)
-      );
-
-      const pingText = config.pingRoleId ? `<@&${config.pingRoleId}>` : '';
-      await ticketChannel.send({
-        content: `${pingText} <@${interaction.user.id}> — Ticket **#${config.ticketCounter}** deschis!`.trim(),
-        components: [controls]
-      });
-
-      return interaction.reply({ content: `✅ Ticket-ul tău a fost creat: ${ticketChannel}`, ephemeral: true });
-    }
-
-    if (interaction.customId.startsWith('claim_ticket_')) {
-      const creatorId = interaction.customId.replace('claim_ticket_', '');
-      const channel = interaction.channel;
-
-      if (claimedTickets.has(channel.id)) {
-        return interaction.reply({ content: 'Acest ticket a fost deja preluat.', ephemeral: true });
-      }
-
-      claimedTickets.set(channel.id, interaction.user.id);
-
-      const newOverwrites = [
-        {
-          id: interaction.guild.roles.everyone.id,
-          deny: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]
-        },
-        {
-          id: creatorId,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ReadMessageHistory
-          ]
-        },
-        {
-          id: interaction.user.id,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ReadMessageHistory
-          ]
-        },
-        {
-          id: client.user.id,
-          allow: [
-            PermissionFlagsBits.ViewChannel,
-            PermissionFlagsBits.SendMessages,
-            PermissionFlagsBits.ManageChannels
-          ]
-        }
-      ];
-
-      if (config.pingRoleId) {
-        newOverwrites.push({
           id: config.pingRoleId,
-          deny: [PermissionFlagsBits.SendMessages],
+                    deny: [PermissionFlagsBits.SendMessages],
           allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]
         });
       }
@@ -758,5 +666,3 @@ client.once('ready', async () => {
 });
 
 client.login(process.env.DISCORD_TOKEN);
-
- 
