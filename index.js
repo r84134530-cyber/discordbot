@@ -200,8 +200,13 @@ const commands = [
 ].map(cmd => cmd.toJSON());
 
 async function registerCommands() {
-  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
-  await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
+  try {
+    const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+    await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
+    console.log('Comenzile (inclusiv muzica) au fost înregistrate cu succes.');
+  } catch (err) {
+    console.error('Eroare la înregistrarea comenzilor:', err);
+  }
 }
 
 async function getGamePlayerCount() {
@@ -582,8 +587,157 @@ client.on('interactionCreate', async interaction => {
         });
       }
 
+            if (config.staffRoleId && config.staffRoleId !== config.pingRoleId) {
+        overwrites.push({
+          id: config.staffRoleId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory
+          ]
+        });
+      }
+
+      const ticketChannel = await interaction.guild.channels.create({
+        name: channelName,
+        type: ChannelType.GuildText,
+        parent: config.ticketCategoryId || null,
+        permissionOverwrites: overwrites,
+        topic: `creator:${interaction.user.id}|number:${config.ticketCounter}`
+      });
+
+      const controls = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`claim_ticket_${interaction.user.id}`)
+          .setLabel('Claim')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('close_ticket')
+          .setLabel('Close')
+          .setStyle(ButtonStyle.Danger)
+      );
+
+      const pingText = config.pingRoleId ? `<@&${config.pingRoleId}>` : '';
+      await ticketChannel.send({
+        content: `${pingText} <@${interaction.user.id}> — Ticket **#${config.ticketCounter}** deschis!`.trim(),
+        components: [controls]
+      });
+
+      return interaction.reply({ content: `✅ Ticket-ul tău a fost creat: ${ticketChannel}`, ephemeral: true });
+    }
+
+    if (interaction.customId.startsWith('claim_ticket_')) {
+      const creatorId = interaction.customId.replace('claim_ticket_', '');
+      const channel = interaction.channel;
+
+      if (claimedTickets.has(channel.id)) {
+        return interaction.reply({ content: 'Acest ticket a fost deja preluat.', ephemeral: true });
+      }
+
+      claimedTickets.set(channel.id, interaction.user.id);
+
+      const newOverwrites = [
+        {
+          id: interaction.guild.roles.everyone.id,
+          deny: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]
+        },
+        {
+          id: creatorId,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory
+          ]
+        },
+        {
+          id: interaction.user.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory
+          ]
+        },
+        {
+          id: client.user.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ManageChannels
+          ]
+        }
+      ];
+
+      if (config.pingRoleId) {
+        newOverwrites.push({
+          id: config.pingRoleId,
+          deny: [PermissionFlagsBits.SendMessages],
+          allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]
+        });
+      }
+
       if (config.staffRoleId && config.staffRoleId !== config.pingRoleId) {
         newOverwrites.push({
           id: config.staffRoleId,
           deny: [PermissionFlagsBits.SendMessages],
-          allow: [Pe
+          allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]
+        });
+      }
+
+      await channel.permissionOverwrites.set(newOverwrites);
+
+      const closeOnlyRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('claim_ticket_' + creatorId)
+          .setLabel(`Claimed de ${interaction.user.username}`)
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(true),
+        new ButtonBuilder()
+          .setCustomId('close_ticket')
+          .setLabel('Close')
+          .setStyle(ButtonStyle.Danger)
+      );
+
+      await interaction.message.edit({ components: [closeOnlyRow] });
+      return interaction.reply({
+        content: `🔒 Ticket preluat de <@${interaction.user.id}>. De acum pot scrie doar <@${interaction.user.id}> și <@${creatorId}>.`
+      });
+    }
+
+    if (interaction.customId === 'close_ticket') {
+      claimedTickets.delete(interaction.channel.id);
+      await interaction.reply({ content: '🔒 Ticket-ul se va închide în 3 secunde...' });
+      setTimeout(() => {
+        interaction.channel.delete().catch(() => {});
+      }, 3000);
+    }
+  }
+});
+
+async function startRenewReminder() {
+  const r = config.renewReminder || {};
+  const hours = r.intervalHours || 48;
+  setInterval(async () => {
+    const current = loadConfig().renewReminder || {};
+    const msg = '⚠️ **Reminder Bot-Hosting:** Verifică panoul și dă **Renew** ca să nu se oprească botul.';
+    try {
+      if (current.channelId) {
+        const ch = await client.channels.fetch(current.channelId);
+        if (ch) await ch.send(msg);
+      } else if (current.userId) {
+        const u = await client.users.fetch(current.userId);
+        if (u) await u.send(msg);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }, hours * 60 * 60 * 1000);
+}
+
+client.once('ready', async () => {
+  console.log(`Bot online ca ${client.user.tag}`);
+  await registerCommands();
+  startRenewReminder();
+});
+
+client.login(process.env.DISCORD_TOKEN);
+                            
