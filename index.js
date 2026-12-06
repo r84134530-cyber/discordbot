@@ -14,40 +14,8 @@ const {
   REST,
   Routes
 } = require('discord.js');
-const { Poru } = require('poru');
 
 const CONFIG_PATH = path.join(__dirname, 'config.json');
-
-const LAVALINK_NODES = [
-  {
-    name: 'LavalinkV4EU',
-    host: 'lavalinkv4-eu.serentia.com',
-    port: 443,
-    password: 'BatuManaBisa',
-    secure: true
-  },
-  {
-    name: 'LavalinkRocksV4',
-    host: 'v4.lavalink.rocks',
-    port: 443,
-    password: 'horizxon.tech',
-    secure: true
-  },
-  {
-    name: 'HuntollsV4',
-    host: 'lavalink-v4.huntolls-bot.xyz',
-    port: 443,
-    password: 'youshallnotpass',
-    secure: true
-  },
-  {
-    name: 'JompoV4',
-    host: 'lavalink.jompo.cloud',
-    port: 2333,
-    password: 'jompo',
-    secure: false
-  }
-];
 
 function loadConfig() {
   try {
@@ -98,46 +66,13 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildVoiceStates
+    GatewayIntentBits.MessageContent
   ],
   partials: [Partials.Channel]
 });
 
-const poru = new Poru(client, LAVALINK_NODES, {
-  library: 'discord.js',
-  defaultPlatform: 'ytsearch'
-});
-
 const recentJoins = new Map();
 const claimedTickets = new Map();
-
-poru.on('nodeConnect', node => {
-  console.log(`Lavalink conectat: ${node.name}`);
-});
-
-poru.on('nodeError', (node, error) => {
-  console.error(`Eroare Lavalink (${node.name}):`, error.message || error);
-});
-
-poru.on('trackStart', (player, track) => {
-  const ch = client.channels.cache.get(player.textChannel);
-  if (ch) {
-    ch.send(`🎶 Acum cântă: **${track.info.title}**`).catch(() => {});
-  }
-});
-
-poru.on('queueEnd', player => {
-  const ch = client.channels.cache.get(player.textChannel);
-  if (ch) {
-    ch.send('⏹️ Coada s-a terminat.').catch(() => {});
-  }
-  player.destroy();
-});
-
-client.on('raw', d => {
-  poru.packetUpdate(d);
-});
 
 const commands = [
   new SlashCommandBuilder()
@@ -175,31 +110,14 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('players')
-    .setDescription('Arată câți jucători sunt online pe joc'),
-
-  new SlashCommandBuilder()
-    .setName('play')
-    .setDescription('Redă o piesă după nume sau link')
-    .addStringOption(opt => opt.setName('piesa').setDescription('Numele piesei sau link').setRequired(true)),
-
-  new SlashCommandBuilder()
-    .setName('skip')
-    .setDescription('Sare la următoarea piesă'),
-
-  new SlashCommandBuilder()
-    .setName('stop')
-    .setDescription('Oprește muzica și iese din voice'),
-
-  new SlashCommandBuilder()
-    .setName('queue')
-    .setDescription('Arată coada de piese')
+    .setDescription('Arată câți jucători sunt online pe joc')
 ].map(cmd => cmd.toJSON());
 
 async function registerCommands() {
   try {
     const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
     await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
-    console.log('Comenzile (inclusiv muzica) au fost înregistrate cu succes.');
+    console.log('Comenzile au fost înregistrate cu succes.');
   } catch (err) {
     console.error('Eroare la înregistrarea comenzilor:', err);
   }
@@ -346,80 +264,6 @@ client.on('interactionCreate', async interaction => {
       } catch (err) {
         return interaction.editReply({ content: `❌ Nu am putut citi datele jocului: ${err.message}` });
       }
-    }
-
-    if (commandName === 'play') {
-      const voiceChannel = interaction.member?.voice?.channel;
-      if (!voiceChannel) {
-        return interaction.reply({ content: 'Trebuie să fii într-un canal vocal!', ephemeral: true });
-      }
-
-      await interaction.deferReply();
-      const query = interaction.options.getString('piesa');
-
-      try {
-        const res = await poru.resolve({ query, requester: interaction.user });
-        if (!res || !res.tracks || !res.tracks.length) {
-          return interaction.editReply('❌ Nu am găsit nicio piesă.');
-        }
-
-        const track = res.tracks[0];
-        let player = poru.players.get(interaction.guild.id);
-
-        if (!player) {
-          player = poru.createConnection({
-            guildId: interaction.guild.id,
-            voiceChannel: voiceChannel.id,
-            textChannel: interaction.channel.id,
-            deaf: true
-          });
-        }
-
-        player.queue.add(track);
-        if (!player.isPlaying && !player.isPaused) {
-          player.play();
-        }
-
-        return interaction.editReply(`➕ Adăugat în coadă: **${track.info.title}**`);
-      } catch (err) {
-        console.error(err);
-        return interaction.editReply(`❌ Eroare la muzică: ${err.message}`);
-      }
-    }
-
-    if (commandName === 'skip') {
-      const player = poru.players.get(interaction.guild.id);
-      if (!player || (!player.isPlaying && !player.queue.length)) {
-        return interaction.reply({ content: 'Nu este nicio piesă în coadă.', ephemeral: true });
-      }
-      player.skip();
-      return interaction.reply('⏭️ Am trecut la următoarea piesă.');
-    }
-
-    if (commandName === 'stop') {
-      const player = poru.players.get(interaction.guild.id);
-      if (!player) {
-        return interaction.reply({ content: 'Botul nu redă muzică acum.', ephemeral: true });
-      }
-      player.destroy();
-      return interaction.reply('⏹️ Muzica a fost oprită.');
-    }
-
-    if (commandName === 'queue') {
-      const player = poru.players.get(interaction.guild.id);
-      const listItems = [];
-      if (player?.currentTrack) {
-        listItems.push(`▶️ **${player.currentTrack.info.title}**`);
-      }
-      if (player?.queue?.length) {
-        player.queue.slice(0, 9).forEach((t, idx) => {
-          listItems.push(`${idx + 1}. **${t.info.title}**`);
-        });
-      }
-      if (!listItems.length) {
-        return interaction.reply({ content: 'Coada este goală.', ephemeral: true });
-      }
-      return interaction.reply(`📜 **Coada de redare:**\n${listItems.join('\n')}`);
     }
   }
 
@@ -598,7 +442,7 @@ async function startRenewReminder() {
     const msg = '⚠️ **Reminder Bot-Hosting:** Verifică panoul și dă **Renew** ca să nu se oprească botul.';
     try {
       if (current.channelId) {
-              const ch = await client.channels.fetch(current.channelId);
+        const ch = await client.channels.fetch(current.channelId);
         if (ch) await ch.send(msg);
       } else if (current.userId) {
         const u = await client.users.fetch(current.userId);
@@ -612,9 +456,9 @@ async function startRenewReminder() {
 
 client.once('ready', async () => {
   console.log(`Bot online ca ${client.user.tag}`);
-  poru.init(client.user.id);
   await registerCommands();
   startRenewReminder();
 });
 
 client.login(process.env.DISCORD_TOKEN);
+                    
